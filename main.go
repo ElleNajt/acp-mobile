@@ -29,7 +29,13 @@ import (
 )
 
 //go:embed index.html
-var indexHTML []byte
+var indexTemplate []byte
+
+//go:embed third_party/markdown-it/markdown-it.umd.min.js
+var markdownIT []byte
+
+// Keep the parser inside the existing nonce-protected script.
+var indexHTML = bytes.Replace(indexTemplate, []byte("/*__MARKDOWN_IT__*/"), markdownIT, 1)
 
 var validBufferName = regexp.MustCompile(`^[\w\s.\-@<>/()]+$`)
 
