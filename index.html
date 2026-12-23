@@ -446,11 +446,23 @@ body {
 }
 #stop-btn:active { background: #e68a00; }
 
-/* Markdown in agent messages */
+/* Markdown in agent replies and plans */
+.msg .md { white-space: normal; overflow-wrap: anywhere; }
+.msg .md table {
+  display: block; overflow-x: auto; border-collapse: collapse; margin: 8px 0;
+}
+.msg .md th, .msg .md td {
+  padding: 6px 10px; border: 1px solid #484848; text-align: left;
+  min-width: 6em;
+}
+.msg .md th { background: #383838; }
+.msg .md pre { overflow-x: auto; }
+.msg .md ul, .msg .md ol { padding-left: 20px; }
+.msg .md a { color: #69b6ff; text-decoration: underline; }
 .msg.agent .md pre {
   background: #1a1a2e; border: 1px solid #21262d;
   border-radius: 6px; padding: 10px; margin: 6px 0;
-  overflow-x: auto; font-size: 13px; line-height: 1.4;
+  font-size: 13px; line-height: 1.4;
 }
 .msg.agent .md code {
   font-family: "SF Mono", Menlo, monospace;
@@ -461,9 +473,8 @@ body {
 }
 .msg.agent .md strong { font-weight: 700; }
 .msg.agent .md em { font-style: italic; }
-.msg.agent .md a { color: #007AFF; text-decoration: underline; }
 .msg.agent .md ul, .msg.agent .md ol {
-  margin: 4px 0; padding-left: 20px;
+  margin: 4px 0;
 }
 .msg.agent .md li { margin: 2px 0; }
 .msg.agent .md h1, .msg.agent .md h2, .msg.agent .md h3 {
@@ -536,6 +547,7 @@ body {
 </div><!-- /chat-view -->
 
 <script nonce="__CSP_NONCE__">
+/*__MARKDOWN_IT__*/
 const messagesEl = document.getElementById('messages');
 const statusText = document.getElementById('status-text');
 const headerTitle = document.getElementById('header-title');
@@ -590,55 +602,18 @@ function modeColor(id) {
   return '#888';
 }
 
-// --- Markdown renderer (basic, no dependencies) ---
+// --- Markdown renderer ---
+// Agent output is untrusted. Never load images or interpret raw HTML.
+const markdown = markdownit({ html: false, breaks: true }).disable('image');
+markdown.validateLink = url => /^https?:\/\//i.test(url);
+markdown.renderer.rules.link_open = (tokens, idx, options, env, renderer) => {
+  tokens[idx].attrSet('target', '_blank');
+  tokens[idx].attrSet('rel', 'noopener noreferrer');
+  return renderer.renderToken(tokens, idx, options);
+};
 
 function renderMarkdown(text) {
-  let html = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-  // Fenced code blocks
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) =>
-    '<pre><code>' + code.trimEnd() + '</code></pre>');
-
-  // Inline code
-  html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-
-  // Headings
-  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
-  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
-
-  // Horizontal rule
-  html = html.replace(/^---+$/gm, '<hr>');
-
-  // Bold and italic
-  html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
-
-  // Links (only allow http/https, escape quotes to prevent attribute injection)
-  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, url) => {
-    if (/^https?:\/\//i.test(url)) {
-      var safeUrl = url.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      return '<a href="' + safeUrl + '" target="_blank" rel="noopener">' + text + '</a>';
-    }
-    return text + ' (' + url + ')';
-  });
-
-  // Blockquotes
-  html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
-
-  // Unordered lists
-  html = html.replace(/^(?:- |\* )(.+)$/gm, '<li>$1</li>');
-  html = html.replace(/(<li>[\s\S]*?<\/li>\n?)+/g, (m) => '<ul>' + m + '</ul>');
-
-  // Paragraphs
-  html = html.replace(/\n\n+/g, '</p><p>');
-  html = html.replace(/\n/g, '<br>');
-
-  return '<p>' + html + '</p>';
+  return markdown.render(text);
 }
 
 function escHtml(s) {

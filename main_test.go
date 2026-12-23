@@ -693,3 +693,13 @@ func TestPermissionReplayInteractive(t *testing.T) {
 
 	_ = fmt.Sprintf // avoid unused import
 }
+
+func TestEmbeddedMarkdown(t *testing.T) {
+	page := string(indexHTML)
+	if !strings.Contains(page, string(markdownIT)) || strings.Contains(page, "/*__MARKDOWN_IT__*/") {
+		t.Fatal("missing embedded Markdown parser")
+	}
+	if strings.Count(page, "__CSP_NONCE__") != 1 || strings.Count(strings.ToLower(page), "</script") != 1 {
+		t.Fatal("expected a single nonce-protected script")
+	}
+}
