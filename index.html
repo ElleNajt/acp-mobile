@@ -415,6 +415,21 @@ body {
   font-size: 11px; color: #888; margin-bottom: 4px; display: block;
 }
 
+#model-picker:not([hidden]) {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 4px 12px 0;
+  background: #1e1e1e; border-top: 1px solid #333;
+  font-size: 13px; color: #aaa;
+}
+#model-select {
+  min-width: 0; max-width: 100%; height: 44px; padding: 0 8px;
+  border: none; background: transparent; color: #8bc2ff;
+  font: inherit; font-size: 16px; color-scheme: dark; text-overflow: ellipsis;
+}
+#model-select:disabled { opacity: .6; }
+#model-picker:not([hidden]) + #input-area { border-top: none; padding-top: 4px; }
+#chat-view:has(#model-picker:not([hidden])) #scroll-btn { bottom: 124px; }
+
 /* Input area */
 #input-area {
   border-top: 1px solid #333; padding: 12px;
@@ -528,6 +543,10 @@ body {
 <div id="swipe-indicator"></div>
 <div id="thinking"><div class="spinner"></div><span class="label">Agent is thinking...</span></div>
 <button id="scroll-btn">&darr;</button>
+<label id="model-picker" hidden>
+  Model
+  <select id="model-select" aria-label="Agent model"></select>
+</label>
 <div id="input-area">
   <textarea id="prompt" rows="1" placeholder="Message the agent..." enterkeyhint="send"></textarea>
   <button id="send" disabled>Send</button>
@@ -1082,6 +1101,7 @@ messagesEl.addEventListener('scroll', () => {
 
 function setProcessing(v) {
   processing = v;
+  modelSelect.disabled = v || !!pendingModel;
   thinkingEl.classList.toggle('visible', v);
   sendBtn.style.display = v ? 'none' : '';
   stopBtn.style.display = v ? 'flex' : 'none';
@@ -1111,9 +1131,103 @@ function cycleMode() {
   }));
 }
 
+// Model selection. Prefer ACP config options over the legacy models field.
+const modelPicker = document.getElementById('model-picker');
+const modelSelect = document.getElementById('model-select');
+let modelConfigId = null;
+let currentModel = '';
+let pendingModel = null;
+
+function resetModel() {
+  clearTimeout(pendingModel?.timer);
+  pendingModel = null;
+  modelConfigId = null;
+  currentModel = '';
+  modelSelect.replaceChildren();
+  modelPicker.hidden = true;
+}
+
+function renderModels(data) {
+  if (data.sessionId) resetModel();
+  const configs = Array.isArray(data.configOptions) ? data.configOptions : [];
+  const config = configs.find(c => c?.type === 'select' && c.id &&
+    (c.category === 'model' || (!c.category && c.id === 'model')));
+  if (!config && !data.models && !modelConfigId) return;
+  modelConfigId = config?.id ?? null;
+  currentModel = config?.currentValue ?? data.models?.currentModelId ?? '';
+  const choices = config ? config.options : data.models?.availableModels;
+  modelSelect.replaceChildren();
+  for (const item of Array.isArray(choices) ? choices : []) {
+    const grouped = Array.isArray(item?.options);
+    const parent = grouped ? document.createElement('optgroup') : modelSelect;
+    if (grouped) {
+      parent.label = item.name || item.group;
+      modelSelect.append(parent);
+    }
+    for (const choice of grouped ? item.options : [item]) {
+      const id = config ? choice?.value : choice?.modelId;
+      if (typeof id === 'string' && id) parent.append(new Option(choice.name || id, id));
+    }
+  }
+  modelPicker.hidden = !modelSelect.options.length;
+  modelSelect.value = currentModel;
+  if (!modelPicker.hidden && modelSelect.selectedIndex < 0) {
+    const placeholder = new Option(currentModel || 'Choose model', '');
+    placeholder.disabled = true;
+    modelSelect.prepend(placeholder);
+    modelSelect.selectedIndex = 0;
+  }
+  modelSelect.disabled = processing || !!pendingModel;
+}
+
+function handleModelUpdate(params) {
+  if (params.sessionId !== sessionId) return;
+  const update = params.update;
+  if (update.sessionUpdate === 'config_option_update') renderModels(update);
+  if (update.sessionUpdate === 'current_model_update' && !modelConfigId && update.currentModelId) {
+    currentModel = update.currentModelId;
+    modelSelect.value = currentModel;
+  }
+}
+
+function finishModelChange(result) {
+  const request = pendingModel;
+  clearTimeout(request.timer);
+  pendingModel = null;
+  if (Array.isArray(result?.configOptions)) renderModels(result);
+  else if (result && !modelConfigId) currentModel = request.value;
+  else showToast('Could not switch model');
+  modelSelect.value = currentModel;
+  modelSelect.disabled = processing;
+  sendBtn.disabled = !sessionId || ws?.readyState !== WebSocket.OPEN;
+}
+
+modelSelect.addEventListener('change', () => {
+  const value = modelSelect.value;
+  if (!value || value === currentModel || pendingModel || processing ||
+      !sessionId || ws?.readyState !== WebSocket.OPEN) {
+    modelSelect.value = currentModel;
+    return;
+  }
+  const id = nextId++;
+  // A timeout leaves the applied model unknown. Reconnect to replay its state.
+  const timer = setTimeout(() => {
+    showToast('Model change timed out. Reconnecting…');
+    ws.close();
+  }, 15000);
+  pendingModel = { id, value, timer };
+  modelSelect.disabled = sendBtn.disabled = true;
+  ws.send(JSON.stringify({
+    jsonrpc: '2.0', id,
+    method: modelConfigId ? 'session/set_config_option' : 'session/set_model',
+    params: modelConfigId ? { sessionId, configId: modelConfigId, value } : { sessionId, modelId: value }
+  }));
+});
+
 // --- WebSocket & ACP protocol ---
 
 function connect(pid) {
+  resetModel();
   replayMode = true;
   replayBuffer = [];
   clearTimeout(replayTimer);
@@ -1143,6 +1257,8 @@ function connect(pid) {
   };
 
   ws.onclose = () => {
+    clearTimeout(replayTimer);
+    resetModel();
     statusText.textContent = 'Disconnected';
     statusText.className = 'header-status error';
     sendBtn.disabled = true;
@@ -1406,6 +1522,7 @@ function flushReplay() {
       }
       if (msg.result && msg.result.sessionId) {
         sessionId = msg.result.sessionId;
+        renderModels(msg.result);
         sendBtn.disabled = false;
         if (msg.result.cwd) projectCwd = msg.result.cwd;
         if (msg.result.modes) {
@@ -1452,6 +1569,7 @@ function flushReplay() {
       sendBtn.disabled = false;
     }
 
+    handleModelUpdate(msg.params);
     const kind = update.sessionUpdate;
     const text = (update.content && update.content.text) || update.text || '';
 
@@ -1526,7 +1644,7 @@ function flushReplay() {
         break;
       case 'available_commands_update':
         replayEnded = true;
-        if (sessionId) sendBtn.disabled = false;
+        if (sessionId && !pendingModel) sendBtn.disabled = false;
         setProcessing(false);
         break;
       case 'current_mode_update':
@@ -1544,7 +1662,7 @@ function flushReplay() {
 
   // Detect if agent is still processing at end of replay
   // (no stopReason response and no available_commands_update seen at the end)
-  if (!replayEnded) {
+  if (!replayEnded && turns.length) {
     setProcessing(true);
   }
 
@@ -1578,6 +1696,10 @@ function flushReplay() {
 function handleMessage(msg) {
   // Response
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
+    if (pendingModel && msg.id === pendingModel.id) {
+      finishModelChange(msg.error ? null : msg.result);
+      return;
+    }
     if (msg.error) {
       let errText = msg.error.message || 'Unknown error';
       if (msg.error.data && msg.error.data.details) {
@@ -1598,6 +1720,7 @@ function handleMessage(msg) {
 
     if (msg.result && msg.result.sessionId) {
       sessionId = msg.result.sessionId;
+      renderModels(msg.result);
       sendBtn.disabled = false;
       // Extract cwd and modes from session/new response
       if (msg.result.cwd) {
@@ -1641,6 +1764,7 @@ function handleMessage(msg) {
       sendBtn.disabled = false;
     }
 
+    handleModelUpdate(msg.params);
     const kind = update.sessionUpdate;
     const text = (update.content && update.content.text) || update.text || '';
 
@@ -1708,7 +1832,7 @@ function handleMessage(msg) {
         break;
 
       case 'available_commands_update':
-        if (sessionId) sendBtn.disabled = false;
+        if (sessionId && !pendingModel) sendBtn.disabled = false;
         setProcessing(false);
         flushMessageQueue();
         break;
@@ -1745,7 +1869,7 @@ let messageQueue = [];
 
 function sendPrompt() {
   const text = promptEl.value.trim();
-  if (!text || !sessionId) return;
+  if (!text || !sessionId || pendingModel) return;
 
   promptEl.value = '';
   promptEl.style.height = 'auto';
@@ -2129,6 +2253,9 @@ function showNavigator() {
   navigatorEl.classList.remove('hidden');
   // Disconnect current websocket
   if (ws) {
+    clearTimeout(replayTimer);
+    resetModel();
+    ws.onmessage = null;
     ws.onclose = null; // prevent reconnect
     ws.close();
     ws = null;

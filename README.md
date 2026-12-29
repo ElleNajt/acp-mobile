@@ -12,6 +12,7 @@ Discovers all live acp-multiplex sockets on the machine, groups them by project,
 
 - **Session discovery** — automatically finds all active acp-multiplex sockets, groups by project
 - **Chat interface** — WebSocket bridge to any session with markdown rendering, streaming, tool call display
+- **Model selection** — choose a session model above the message field when the agent offers one. Supports ACP model config options and legacy model lists. Update acp-multiplex too so other clients and reconnecting devices receive successful changes.
 - **File browser** — browse and view files from session working directories
 - **Auth** — random 256-bit authkey (generated on first run, stored in `~/.acp-mobile/authkey`)
 - **Security hardening** — CSRF protection, DNS rebinding protection, CSP headers, XSS-safe markdown
